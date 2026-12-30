@@ -1,0 +1,55 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --color-primary: #2563EB;
+  --color-primary-hover: #1D4ED8;
+  --color-surface: #FFFFFF;
+  --color-bg: #F8FAFC;
+  --color-heading: #0F172A;
+  --color-text: #334155;
+  --color-text-secondary: #64748B;
+  --color-border: #E2E8F0;
+  --color-success: #16A34A;
+  --color-warning: #F59E0B;
+  --color-error: #DC2626;
+}
+
+@layer base {
+  body {
+    font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: var(--color-bg);
+    color: var(--color-text);
+  }
+}
+
+@layer components {
+  .saas-card {
+    @apply bg-white rounded-2xl border border-[#E2E8F0] shadow-card;
+  }
+
+  .saas-card-interactive {
+    @apply bg-white rounded-2xl border border-[#E2E8F0] shadow-card transition-all duration-200 hover:shadow-card-hover hover:border-blue-200;
+  }
+
+  .saas-input {
+    @apply w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-sm text-[#334155] placeholder:text-[#64748B]/70 transition-colors focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 disabled:bg-[#F8FAFC] disabled:text-[#64748B];
+  }
+
+  .saas-select {
+    @apply w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-sm text-[#334155] transition-colors focus:border-[#2563EB] focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 disabled:bg-[#F8FAFC] disabled:text-[#64748B];
+  }
+
+  .saas-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 disabled:pointer-events-none text-white font-medium px-4 py-2.5 text-sm shadow-sm transition-colors;
+  }
+
+  .saas-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] hover:border-slate-300 disabled:opacity-60 disabled:pointer-events-none text-[#334155] font-medium px-4 py-2.5 text-sm transition-colors;
+  }
+
+  .saas-table-head {
+    @apply bg-[#F8FAFC] border-b border-[#E2E8F0] text-[11px] font-semibold uppercase tracking-wider text-[#64748B];
+  }
+}

@@ -1,0 +1,361 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SearchJobStatus {
+  PENDING
+  DISCOVERING
+  PROCESSING
+  COMPLETED
+  FAILED
+  PARTIAL
+}
+
+enum DataStatus {
+  VERIFIED
+  PARTIAL
+  UNVERIFIED
+}
+
+enum ProcessingStatus {
+  DISCOVERED
+  COLLECTED
+  ANALYZED
+  QUALIFIED
+  FAILED
+}
+
+enum WebsiteStatus {
+  NO_WEBSITE
+  ACCESSIBLE
+  NOT_ACCESSIBLE
+  ERROR
+  TIMEOUT
+  INVALID_URL
+  ROBOTS_BLOCKED
+}
+
+enum OpportunitySeverity {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum LeadPriority {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum QualificationStatus {
+  QUALIFIED
+  NOT_QUALIFIED
+  NEEDS_REVIEW
+}
+
+enum CrmStatus {
+  NEW
+  QUALIFIED
+  CONTACTED
+  INTERESTED
+  NOT_INTERESTED
+  CONVERTED
+  LOST
+}
+
+enum EmailDraftStatus {
+  DRAFT
+  APPROVED
+  SENT
+  FAILED
+}
+
+enum FollowUpStatus {
+  PENDING
+  COMPLETED
+  OVERDUE
+}
+
+enum CommunicationChannel {
+  EMAIL
+  FOLLOW_UP
+  NOTE
+}
+
+enum CommunicationDirection {
+  OUTBOUND
+  INTERNAL
+}
+
+enum WorkflowStage {
+  DISCOVERY
+  DATA_COLLECTION
+  WEBSITE_ANALYSIS
+  LEAD_QUALIFICATION
+  CRM_CREATION
+  EMAIL_DRAFT
+}
+
+enum WorkflowStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  RETRYING
+}
+
+model User {
+  id                   String    @id @default(cuid())
+  email                String    @unique
+  passwordHash         String
+  fullName             String
+  companyName          String?
+  gmailEmail           String?
+  gmailTokensEncrypted String?
+  gmailConnectedAt     DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  searchJobs             SearchJob[]
+  businesses             Business[]
+  leads                  Lead[]
+  emailDrafts            EmailDraft[]
+  followUps              FollowUp[]
+  communicationHistories CommunicationHistory[]
+  workflowExecutions     WorkflowExecution[]
+
+  @@index([email])
+}
+
+model SearchJob {
+  id              String          @id @default(cuid())
+  userId          String
+  category        String
+  location        String
+  maxBusinesses   Int
+  targetCriteria  Json
+  status          SearchJobStatus @default(PENDING)
+  discoveredCount Int             @default(0)
+  analyzedCount   Int             @default(0)
+  qualifiedCount  Int             @default(0)
+  failedCount     Int             @default(0)
+  errorMessage    String?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  businesses         Business[]
+  leads              Lead[]
+  workflowExecutions WorkflowExecution[]
+
+  @@index([userId, createdAt])
+  @@index([userId, status])
+}
+
+model Business {
+  id               String           @id @default(cuid())
+  userId           String
+  searchJobId      String
+  googlePlaceId    String
+  name             String
+  category         String
+  address          String?
+  city             String?
+  phone            String?
+  websiteUrl       String?
+  rating           Float?
+  reviewCount      Int?
+  openingHours     Json?
+  verifiedData     Json
+  unverifiedData   Json
+  missingFields    String[]
+  dataStatus       DataStatus       @default(UNVERIFIED)
+  processingStatus ProcessingStatus @default(DISCOVERED)
+  lastError        String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  user               User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  searchJob          SearchJob           @relation(fields: [searchJobId], references: [id], onDelete: Cascade)
+  websiteAnalysis    WebsiteAnalysis?
+  opportunities      LeadOpportunity[]
+  lead               Lead?
+  workflowExecutions WorkflowExecution[]
+
+  @@unique([userId, googlePlaceId])
+  @@index([userId, searchJobId])
+  @@index([userId, category])
+  @@index([userId, city])
+  @@index([userId, processingStatus])
+}
+
+model WebsiteAnalysis {
+  id               String        @id @default(cuid())
+  businessId       String        @unique
+  hasWebsite       Boolean
+  websiteStatus    WebsiteStatus
+  httpStatus       Int?
+  finalUrl         String?
+  redirectCount    Int           @default(0)
+  sslValid         Boolean?
+  sslExpiresAt     DateTime?
+  isMobileFriendly Boolean?
+  brokenLinksCount Int           @default(0)
+  brokenLinks      Json?
+  hasContactInfo   Boolean?
+  featureStatus    Json
+  robotsAllowed    Boolean?
+  aiSummary        String?
+  errorDetails     String?
+  analyzedAt       DateTime      @default(now())
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([websiteStatus])
+}
+
+model LeadOpportunity {
+  id              String              @id @default(cuid())
+  businessId      String
+  leadId          String?
+  opportunityType String
+  title           String
+  description     String
+  severity        OpportunitySeverity @default(MEDIUM)
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  lead     Lead?    @relation(fields: [leadId], references: [id], onDelete: SetNull)
+
+  @@index([businessId])
+  @@index([leadId])
+  @@index([opportunityType])
+}
+
+model Lead {
+  id                  String              @id @default(cuid())
+  userId              String
+  businessId          String              @unique
+  searchJobId         String
+  googlePlaceId       String
+  leadScore           Int
+  priority            LeadPriority
+  qualificationStatus QualificationStatus @default(QUALIFIED)
+  crmStatus           CrmStatus           @default(NEW)
+  qualificationReason String
+  confidence          Float
+  discoverySource     String              @default("GOOGLE_MAPS_PLACES")
+  notes               String?
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  user                   User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  business               Business               @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  searchJob              SearchJob              @relation(fields: [searchJobId], references: [id], onDelete: Cascade)
+  opportunities          LeadOpportunity[]
+  emailDrafts            EmailDraft[]
+  followUps              FollowUp[]
+  communicationHistories CommunicationHistory[]
+
+  @@unique([userId, googlePlaceId])
+  @@index([userId, priority])
+  @@index([userId, crmStatus])
+  @@index([userId, qualificationStatus])
+  @@index([userId, leadScore])
+  @@index([searchJobId])
+}
+
+model EmailDraft {
+  id             String           @id @default(cuid())
+  userId         String
+  leadId         String
+  subject        String
+  body           String
+  status         EmailDraftStatus @default(DRAFT)
+  approvedByUser Boolean          @default(false)
+  gmailDraftId   String?
+  gmailMessageId String?
+  errorMessage   String?
+  sentAt         DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  user                   User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lead                   Lead                   @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  communicationHistories CommunicationHistory[]
+
+  @@index([userId, leadId])
+  @@index([userId, status])
+}
+
+model FollowUp {
+  id          String         @id @default(cuid())
+  userId      String
+  leadId      String
+  dueAt       DateTime
+  notes       String
+  status      FollowUpStatus @default(PENDING)
+  completedAt DateTime?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lead Lead @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status, dueAt])
+  @@index([leadId])
+}
+
+model CommunicationHistory {
+  id           String                 @id @default(cuid())
+  userId       String
+  leadId       String
+  emailDraftId String?
+  channel      CommunicationChannel
+  direction    CommunicationDirection
+  summary      String
+  occurredAt   DateTime               @default(now())
+  createdAt    DateTime               @default(now())
+  updatedAt    DateTime               @updatedAt
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lead       Lead        @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  emailDraft EmailDraft? @relation(fields: [emailDraftId], references: [id], onDelete: SetNull)
+
+  @@index([userId, leadId, occurredAt])
+}
+
+model WorkflowExecution {
+  id           String         @id @default(cuid())
+  userId       String
+  searchJobId  String
+  businessId   String?
+  stage        WorkflowStage
+  bullJobId    String?
+  status       WorkflowStatus @default(QUEUED)
+  attempts     Int            @default(0)
+  errorMessage String?
+  tokenUsage   Json?
+  startedAt    DateTime?
+  completedAt  DateTime?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  searchJob SearchJob  @relation(fields: [searchJobId], references: [id], onDelete: Cascade)
+  business  Business?  @relation(fields: [businessId], references: [id], onDelete: SetNull)
+
+  @@index([userId, searchJobId])
+  @@index([businessId])
+  @@index([stage, status])
+}
