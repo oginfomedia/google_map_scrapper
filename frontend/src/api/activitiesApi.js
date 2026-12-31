@@ -10,7 +10,9 @@ export async function markActivityAsRead(id) {
   return data.data.notification;
 }
 
-export async function markAllActivitiesAsRead() {
-  const { data } = await apiClient.patch('/activities/read-all');
+export async function markAllActivitiesAsRead(category = '') {
+  const { data } = await apiClient.patch('/activities/read-all', {}, {
+    params: category ? { category } : undefined,
+  });
   return data.data;
 }

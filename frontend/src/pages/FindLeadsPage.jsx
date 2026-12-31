@@ -103,16 +103,16 @@ export default function FindLeadsPage() {
     categories: FALLBACK_CATEGORIES,
   });
 
-  const [selectedCity, setSelectedCity] = useState('Pune');
+  const [selectedCity, setSelectedCity] = useState('');
   const [customCity, setCustomCity] = useState('');
 
-  const [selectedArea, setSelectedArea] = useState('ALL_AREAS');
+  const [selectedArea, setSelectedArea] = useState('');
   const [customArea, setCustomArea] = useState('');
   const [areaSearch, setAreaSearch] = useState('');
   const [areaDropdownOpen, setAreaDropdownOpen] = useState(false);
   const areaDropdownRef = useRef(null);
 
-  const [selectedCategory, setSelectedCategory] = useState('ALL_BUSINESS_TYPES');
+  const [selectedCategory, setSelectedCategory] = useState('');
   const [customKeyword, setCustomKeyword] = useState('');
 
   const [maxBusinesses, setMaxBusinesses] = useState(20);
@@ -211,12 +211,35 @@ export default function FindLeadsPage() {
     return () => clearInterval(interval);
   }, [activeJob?.id, activeJob?.status]);
 
+  const hasValidCity = useMemo(() => {
+    if (selectedCity === CUSTOM_CITY_OPTION) {
+      return customCity.trim().length >= 2;
+    }
+    return Boolean(selectedCity);
+  }, [selectedCity, customCity]);
+
   function handleCityChange(nextCity) {
     setSelectedCity(nextCity);
-    setSelectedArea(nextCity ? 'ALL_AREAS' : '');
+    if (nextCity !== CUSTOM_CITY_OPTION) {
+      setCustomCity('');
+    }
+    setSelectedArea('');
     setCustomArea('');
     setAreaSearch('');
     setAreaDropdownOpen(false);
+  }
+
+  function handleReset() {
+    setSelectedCity('');
+    setCustomCity('');
+    setSelectedArea('');
+    setCustomArea('');
+    setAreaSearch('');
+    setAreaDropdownOpen(false);
+    setSelectedCategory('');
+    setCustomKeyword('');
+    setMaxBusinesses(20);
+    setError('');
   }
 
   function toggleCriterion(value) {
@@ -329,7 +352,7 @@ export default function FindLeadsPage() {
 
   const areaButtonLabel =
     !selectedArea
-      ? 'Select Area / Locality...'
+      ? 'Select Area'
       : selectedArea === 'ALL_AREAS'
         ? 'All Areas (City-wide)'
         : selectedArea === CUSTOM_AREA_OPTION
@@ -372,7 +395,7 @@ export default function FindLeadsPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} onReset={handleReset} className="space-y-4">
             {/* 1. City */}
             <div>
               <label className="block text-xs font-semibold text-[#0F172A] mb-1.5">City</label>
@@ -382,9 +405,9 @@ export default function FindLeadsPage() {
                   required
                   value={selectedCity}
                   onChange={(e) => handleCityChange(e.target.value)}
-                  className="saas-select pl-10"
+                  className={`saas-select pl-10 ${selectedCity ? 'text-[#334155]' : 'text-[#64748B]'}`}
                 >
-                  <option value="">Select City...</option>
+                  <option value="">Select City</option>
                   {(options.cities || FALLBACK_CITIES).map((cityName) => (
                     <option key={cityName} value={cityName}>
                       {cityName}
@@ -399,7 +422,16 @@ export default function FindLeadsPage() {
                   required
                   minLength={2}
                   value={customCity}
-                  onChange={(e) => setCustomCity(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCustomCity(val);
+                    if (val.trim().length < 2) {
+                      setSelectedArea('');
+                      setCustomArea('');
+                      setAreaSearch('');
+                      setAreaDropdownOpen(false);
+                    }
+                  }}
                   placeholder="Enter city or location (e.g. Pune, Nashik)"
                   className="saas-input mt-2"
                 />
@@ -412,12 +444,13 @@ export default function FindLeadsPage() {
                 Area / Locality
               </label>
 
-              {availableAreas.length > 0 ? (
+              {hasValidCity && availableAreas.length > 0 ? (
                 <>
                   <div className="relative">
                     <input
                       type="text"
                       required
+                      disabled={!hasValidCity}
                       tabIndex={-1}
                       aria-hidden="true"
                       value={selectedArea === CUSTOM_AREA_OPTION ? '__CUSTOM__' : selectedArea}
@@ -426,8 +459,9 @@ export default function FindLeadsPage() {
                     />
                     <button
                       type="button"
+                      disabled={!hasValidCity}
                       onClick={() => setAreaDropdownOpen((prev) => !prev)}
-                      className="saas-input relative flex items-center justify-between text-left"
+                      className="saas-input relative flex items-center justify-between text-left disabled:cursor-not-allowed"
                     >
                       <span
                         className={`truncate ${
@@ -468,7 +502,7 @@ export default function FindLeadsPage() {
                               : 'text-[#64748B] hover:bg-[#F8FAFC]'
                           }`}
                         >
-                          Select Area / Locality...
+                          Select Area
                         </button>
 
                         <button
@@ -549,15 +583,24 @@ export default function FindLeadsPage() {
                 <div className="space-y-2">
                   <select
                     required
+                    disabled={!hasValidCity}
                     value={selectedArea}
-                    onChange={(e) => setSelectedArea(e.target.value)}
-                    className="saas-select"
+                    onChange={(e) => {
+                      const nextArea = e.target.value;
+                      setSelectedArea(nextArea);
+                      if (nextArea !== CUSTOM_AREA_OPTION) {
+                        setCustomArea('');
+                      }
+                    }}
+                    className={`saas-select disabled:cursor-not-allowed ${
+                      selectedArea ? 'text-[#334155]' : 'text-[#64748B]'
+                    }`}
                   >
-                    <option value="">Select Area / Locality...</option>
+                    <option value="">Select Area</option>
                     <option value="ALL_AREAS">All Areas (City-wide)</option>
                     <option value={CUSTOM_AREA_OPTION}>Custom Locality...</option>
                   </select>
-                  {selectedArea === CUSTOM_AREA_OPTION && (
+                  {hasValidCity && selectedArea === CUSTOM_AREA_OPTION && (
                     <input
                       type="text"
                       required
@@ -582,10 +625,18 @@ export default function FindLeadsPage() {
                 <select
                   required
                   value={selectedCategory}
-                  onChange={(e) => setSelectedCategory(e.target.value)}
-                  className="saas-select pl-10"
+                  onChange={(e) => {
+                    const nextCat = e.target.value;
+                    setSelectedCategory(nextCat);
+                    if (nextCat !== CUSTOM_CATEGORY_OPTION) {
+                      setCustomKeyword('');
+                    }
+                  }}
+                  className={`saas-select pl-10 ${
+                    selectedCategory ? 'text-[#334155]' : 'text-[#64748B]'
+                  }`}
                 >
-                  <option value="">Select Business Type...</option>
+                  <option value="">Select Business Type</option>
                   <option value="ALL_BUSINESS_TYPES">
                     All Business Types (Multi-category area scan)
                   </option>

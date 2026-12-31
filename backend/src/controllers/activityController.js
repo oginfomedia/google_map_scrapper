@@ -20,7 +20,8 @@ async function markAsRead(req, res, next) {
 
 async function markAllAsRead(req, res, next) {
   try {
-    const data = await activityService.markAllActivitiesRead(req.user.id);
+    const category = req.query?.category || req.body?.category || '';
+    const data = await activityService.markAllActivitiesRead(req.user.id, { category });
     return res.status(200).json({ success: true, data });
   } catch (error) {
     return next(error);

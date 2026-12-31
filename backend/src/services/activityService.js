@@ -116,57 +116,56 @@ function formatFollowUpRemainingText(dueAtDate, now, followUpStatus) {
   return `Follow-up due in ${formatDurationParts(diffMs)}.`;
 }
 
-function classifyFollowUp(fu, now = new Date()) {
-  const dueDate = new Date(fu.dueAt);
-  const diffMs = dueDate.getTime() - now.getTime();
+const REMINDER_LEAD_MS = 30 * 60 * 1000; // 30 minutes before scheduled follow-up
 
-  if (fu.status === 'COMPLETED') {
-    return {
-      categoryKey: 'COMPLETED',
-      categoryLabel: 'Completed Follow-up',
-      notificationStatus: 'SUCCESS',
-      followUpStatus: 'COMPLETED',
-      isReminder: false,
-    };
+function formatFriendlyFollowUpDate(dueDate, now = new Date()) {
+  const todayKey = getLocalDateKey(now);
+  const tomorrow = new Date(now);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const dueKey = getLocalDateKey(dueDate);
+  if (dueKey === todayKey) return 'Today';
+  if (dueKey === getLocalDateKey(tomorrow)) return 'Tomorrow';
+  return formatScheduledDate(dueDate);
+}
+
+function classifyFollowUp(fu, now = new Date()) {
+  const normalizedStatus = String(fu.status || '').toUpperCase();
+  if (normalizedStatus === 'COMPLETED' || normalizedStatus === 'CANCELLED') {
+    return null;
   }
 
-  if (fu.status === 'OVERDUE' || diffMs < 0) {
+  const dueDate = new Date(fu.dueAt);
+  if (Number.isNaN(dueDate.getTime())) {
+    return null;
+  }
+
+  const dueMs = dueDate.getTime();
+  const nowMs = now.getTime();
+  const reminderAtMs = dueMs - REMINDER_LEAD_MS;
+
+  // Reminder is only eligible once current time reaches 30 minutes before scheduled follow-up
+  if (nowMs < reminderAtMs && normalizedStatus !== 'OVERDUE') {
+    return null;
+  }
+
+  if (normalizedStatus === 'OVERDUE' || nowMs > dueMs) {
     return {
       categoryKey: 'OVERDUE',
       categoryLabel: 'Overdue Follow-up',
       notificationStatus: 'FAILED',
       followUpStatus: 'OVERDUE',
-      isReminder: true,
-    };
-  }
-
-  // Due within the next 60 minutes -> urgent reminder before scheduled time
-  if (diffMs <= 60 * 60 * 1000) {
-    return {
-      categoryKey: 'DUE_SOON',
-      categoryLabel: 'Follow-up Due Soon',
-      notificationStatus: 'WARNING',
-      followUpStatus: 'PENDING',
-      isReminder: true,
-    };
-  }
-
-  if (getLocalDateKey(dueDate) === getLocalDateKey(now)) {
-    return {
-      categoryKey: 'DUE_TODAY',
-      categoryLabel: 'Follow-up Due Today',
-      notificationStatus: 'WARNING',
-      followUpStatus: 'PENDING',
+      reminderAt: new Date(reminderAtMs),
       isReminder: true,
     };
   }
 
   return {
-    categoryKey: 'UPCOMING',
-    categoryLabel: 'Upcoming Follow-up',
-    notificationStatus: 'IN_PROGRESS',
+    categoryKey: 'REMINDER_DUE',
+    categoryLabel: 'Upcoming Follow-up Reminder',
+    notificationStatus: 'WARNING',
     followUpStatus: 'PENDING',
-    isReminder: diffMs <= 24 * 60 * 60 * 1000,
+    reminderAt: new Date(reminderAtMs),
+    isReminder: true,
   };
 }
 
@@ -227,6 +226,7 @@ function buildEmailDraftEvents(drafts = []) {
           draftStatus: 'SENT',
           draftStatusLabel: 'Sent',
           subject: draft.subject,
+          createdAt: createdAt.toISOString(),
           activityAt: occurredAt.toISOString(),
         },
       });
@@ -251,6 +251,7 @@ function buildEmailDraftEvents(drafts = []) {
           draftStatus: draft.status,
           draftStatusLabel,
           subject: draft.subject,
+          createdAt: createdAt.toISOString(),
           activityAt: updatedAt.toISOString(),
         },
       });
@@ -272,6 +273,7 @@ function buildEmailDraftEvents(drafts = []) {
           draftStatus: 'APPROVED',
           draftStatusLabel: 'Approved',
           subject: draft.subject,
+          createdAt: createdAt.toISOString(),
           activityAt: updatedAt.toISOString(),
         },
       });
@@ -294,8 +296,9 @@ function buildEmailDraftEvents(drafts = []) {
           kind: 'EMAIL_DRAFT',
           businessName: bizName,
           draftStatus: 'DRAFT',
-          draftStatusLabel: 'Waiting for Approval',
+          draftStatusLabel: isNewlyGenerated ? 'New Draft' : 'Pending Approval',
           subject: draft.subject,
+          createdAt: createdAt.toISOString(),
           activityAt: updatedAt.toISOString(),
         },
       });
@@ -309,36 +312,42 @@ function buildFollowUpEvents(followUps = [], now = new Date()) {
   const events = [];
 
   for (const fu of followUps) {
+    const classified = classifyFollowUp(fu, now);
+    if (!classified) {
+      continue;
+    }
+
     const bizName = fu.lead?.business?.name || 'Business Lead';
     const contactPerson = extractContactPerson(fu.lead);
     const phone = fu.lead?.business?.phone || null;
     const dueDate = new Date(fu.dueAt);
-    const scheduledDate = formatScheduledDate(dueDate);
+    const dueIso = dueDate.toISOString();
+    const scheduledDate = formatFriendlyFollowUpDate(dueDate, now);
+    const fullScheduledDate = formatScheduledDate(dueDate);
     const scheduledTime = formatScheduledTime(dueDate);
-    const classified = classifyFollowUp(fu, now);
     const remainingTimeText = formatFollowUpRemainingText(dueDate, now, classified.followUpStatus);
     const notesText = fu.notes ? fu.notes.trim() : null;
 
-    // Order active reminders/overdue follow-ups cleanly using event recency without future timestamps
-    let occurredAt;
-    if (classified.categoryKey === 'COMPLETED') {
-      occurredAt = new Date(fu.completedAt || fu.updatedAt || fu.createdAt);
-    } else if (classified.categoryKey === 'OVERDUE') {
-      const updated = new Date(fu.updatedAt || fu.createdAt);
-      occurredAt = dueDate.getTime() <= now.getTime() && dueDate > updated ? dueDate : updated;
-    } else {
-      occurredAt = new Date(fu.updatedAt || fu.createdAt);
-    }
+    const createdAt = new Date(fu.createdAt || now);
+    const updatedAt = new Date(fu.updatedAt || createdAt);
+    // If scheduled <30 min ahead, reminder starts immediately at creation/update time
+    const reminderTimestamp = Math.max(classified.reminderAt.getTime(), updatedAt.getTime());
+    const occurredAt =
+      classified.categoryKey === 'OVERDUE'
+        ? dueDate
+        : new Date(Math.min(now.getTime(), reminderTimestamp));
 
     const descriptionParts = [
-      `Scheduled for ${scheduledDate} at ${scheduledTime}.`,
+      `Follow-up Date: ${scheduledDate} at ${scheduledTime}.`,
       remainingTimeText,
-      contactPerson ? `Contact: ${contactPerson}.` : null,
-      notesText ? `Notes: ${notesText}` : null,
+      contactPerson ? `Lead Contact: ${contactPerson}.` : null,
+      notesText ? `Reminder: ${notesText}` : null,
     ].filter(Boolean);
 
+    const eventSuffix = classified.categoryKey === 'OVERDUE' ? 'OVERDUE' : 'REMINDER';
+
     events.push({
-      eventKey: `followup:${fu.id}:${classified.categoryKey}`,
+      eventKey: `followup:${fu.id}:${eventSuffix}:${dueIso}`,
       category: 'FOLLOW_UP',
       status: classified.notificationStatus,
       title: `${classified.categoryLabel} – ${bizName}`,
@@ -353,8 +362,10 @@ function buildFollowUpEvents(followUps = [], now = new Date()) {
         businessName: bizName,
         contactPerson,
         phone,
-        dueAt: dueDate.toISOString(),
+        dueAt: dueIso,
+        reminderAt: classified.reminderAt.toISOString(),
         scheduledDate,
+        fullScheduledDate,
         scheduledTime,
         remainingTimeText,
         followUpStatus: classified.followUpStatus,
@@ -386,6 +397,7 @@ function buildQualifiedLeadEvents(leads = []) {
     }
 
     const targetRoute = `/leads?search=${encodeURIComponent(bizName)}`;
+    const qualReason = lead.qualificationReason ? lead.qualificationReason.trim().slice(0, 160) : null;
 
     if (isQualified && lead.priority === 'HIGH') {
       const occurredAt = wasUpdated ? updatedAt : createdAt;
@@ -394,7 +406,9 @@ function buildQualifiedLeadEvents(leads = []) {
         category: 'LEAD',
         status: 'SUCCESS',
         title: `High-Priority Qualified Lead – ${bizName}`,
-        description: `Score: ${lead.leadScore}/100 • Priority: HIGH • Status: ${lead.qualificationStatus}`,
+        description: qualReason
+          ? `Score: ${lead.leadScore}/100 • Priority: HIGH • ${qualReason}`
+          : `Score: ${lead.leadScore}/100 • Priority: HIGH • Status: ${lead.qualificationStatus}`,
         relatedName: bizName,
         entityType: 'LEAD',
         entityId: lead.id,
@@ -406,6 +420,7 @@ function buildQualifiedLeadEvents(leads = []) {
           leadScore: lead.leadScore,
           priority: lead.priority,
           qualificationStatus: lead.qualificationStatus,
+          qualificationReason: qualReason,
           crmStatus: lead.crmStatus,
           activityAt: occurredAt.toISOString(),
         },
@@ -416,7 +431,9 @@ function buildQualifiedLeadEvents(leads = []) {
         category: 'LEAD',
         status: isQualified ? 'SUCCESS' : 'WARNING',
         title: `Lead Qualification Updated – ${bizName}`,
-        description: `Status: ${lead.qualificationStatus} • Priority: ${lead.priority} • Score: ${lead.leadScore}/100`,
+        description: qualReason
+          ? `Status: ${lead.qualificationStatus} • Score: ${lead.leadScore}/100 • ${qualReason}`
+          : `Status: ${lead.qualificationStatus} • Priority: ${lead.priority} • Score: ${lead.leadScore}/100`,
         relatedName: bizName,
         entityType: 'LEAD',
         entityId: lead.id,
@@ -428,6 +445,7 @@ function buildQualifiedLeadEvents(leads = []) {
           leadScore: lead.leadScore,
           priority: lead.priority,
           qualificationStatus: lead.qualificationStatus,
+          qualificationReason: qualReason,
           crmStatus: lead.crmStatus,
           activityAt: updatedAt.toISOString(),
         },
@@ -438,7 +456,9 @@ function buildQualifiedLeadEvents(leads = []) {
         category: 'LEAD',
         status: 'SUCCESS',
         title: `New Qualified Lead – ${bizName}`,
-        description: `Score: ${lead.leadScore}/100 • Priority: ${lead.priority} • Status: ${lead.qualificationStatus}`,
+        description: qualReason
+          ? `Score: ${lead.leadScore}/100 • Priority: ${lead.priority} • ${qualReason}`
+          : `Score: ${lead.leadScore}/100 • Priority: ${lead.priority} • Status: ${lead.qualificationStatus}`,
         relatedName: bizName,
         entityType: 'LEAD',
         entityId: lead.id,
@@ -450,6 +470,7 @@ function buildQualifiedLeadEvents(leads = []) {
           leadScore: lead.leadScore,
           priority: lead.priority,
           qualificationStatus: lead.qualificationStatus,
+          qualificationReason: qualReason,
           crmStatus: lead.crmStatus,
           activityAt: createdAt.toISOString(),
         },
@@ -458,6 +479,55 @@ function buildQualifiedLeadEvents(leads = []) {
   }
 
   return events;
+}
+
+async function cleanupSupersededRows(prisma, userId, events) {
+  if (!events.length || typeof prisma?.$queryRawUnsafe !== 'function') return;
+
+  const latestKeyByEntity = new Map();
+  for (const ev of events) {
+    if (ev.entityType && ev.entityId) {
+      latestKeyByEntity.set(`${ev.entityType}:${ev.entityId}`, ev.eventKey);
+    }
+  }
+
+  const existingRows = await prisma.$queryRawUnsafe(
+    `
+      SELECT id, entity_type, entity_id, event_key
+      FROM app_activity_notifications
+      WHERE user_id = $1
+    `,
+    userId
+  );
+
+  const activeFollowUpKeys = new Set(
+    events.filter((ev) => ev.entityType === 'FOLLOW_UP').map((ev) => ev.eventKey)
+  );
+
+  const idsToDelete = [];
+  for (const row of existingRows || []) {
+    if (row.entity_type === 'FOLLOW_UP') {
+      // Remove completed, cancelled, deleted, or rescheduled follow-up reminders no longer active
+      if (!activeFollowUpKeys.has(row.event_key)) {
+        idsToDelete.push(row.id);
+      }
+      continue;
+    }
+    const scopeKey = `${row.entity_type}:${row.entity_id}`;
+    const expectedKey = latestKeyByEntity.get(scopeKey);
+    if (expectedKey && expectedKey !== row.event_key) {
+      idsToDelete.push(row.id);
+    }
+  }
+
+  if (idsToDelete.length > 0) {
+    const placeholders = idsToDelete.map((_, idx) => `$${idx + 2}`).join(', ');
+    await prisma.$executeRawUnsafe(
+      `DELETE FROM app_activity_notifications WHERE user_id = $1 AND id IN (${placeholders})`,
+      userId,
+      ...idsToDelete
+    );
+  }
 }
 
 async function persistEventsToPostgres(prisma, userId, events) {
@@ -476,29 +546,8 @@ async function persistEventsToPostgres(prisma, userId, events) {
     userId
   );
 
-  // Remove superseded follow-up states or deleted follow-ups so each follow-up displays its accurate current state
-  const currentFollowUpKeys = events
-    .filter((ev) => ev.category === 'FOLLOW_UP')
-    .map((ev) => ev.eventKey);
-
-  if (currentFollowUpKeys.length > 0) {
-    const placeholders = currentFollowUpKeys.map((_, idx) => `$${idx + 2}`).join(', ');
-    await prisma.$executeRawUnsafe(
-      `
-        DELETE FROM app_activity_notifications
-        WHERE user_id = $1
-          AND entity_type = 'FOLLOW_UP'
-          AND event_key NOT IN (${placeholders})
-      `,
-      userId,
-      ...currentFollowUpKeys
-    );
-  } else {
-    await prisma.$executeRawUnsafe(
-      `DELETE FROM app_activity_notifications WHERE user_id = $1 AND entity_type = 'FOLLOW_UP'`,
-      userId
-    );
-  }
+  // Supersede only older event states for the exact same entity_id (preserving read history on untouched records)
+  await cleanupSupersededRows(prisma, userId, events);
 
   if (!events.length) return;
 
@@ -585,11 +634,28 @@ async function syncAndListActivities(userId, query = {}, deps = {}) {
   const categoryFilter = VALID_CATEGORIES.has(query.category) ? query.category : '';
   const unreadOnly = query.unreadOnly === true || query.unreadOnly === 'true';
 
-  const [leads, drafts, followUps] = await Promise.all([
+  const since24h = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+  const canCountLeads = typeof prisma?.lead?.count === 'function';
+  const canCountDrafts = typeof prisma?.emailDraft?.count === 'function';
+
+  const [
+    leads,
+    drafts,
+    followUps,
+    totalLeadsCount,
+    qualifiedLeadsCount,
+    newLeadsCount,
+    newlyQualifiedCount,
+    totalDraftsCount,
+    waitingDraftsCount,
+    approvedDraftsCount,
+    sentDraftsCount,
+    failedDraftsCount,
+  ] = await Promise.all([
     prisma.lead.findMany({
       where: { userId },
       orderBy: { updatedAt: 'desc' },
-      take: 30,
+      take: 150,
       include: {
         business: {
           select: {
@@ -606,7 +672,7 @@ async function syncAndListActivities(userId, query = {}, deps = {}) {
     prisma.emailDraft.findMany({
       where: { userId },
       orderBy: { updatedAt: 'desc' },
-      take: 25,
+      take: 40,
       include: {
         lead: {
           include: {
@@ -622,7 +688,7 @@ async function syncAndListActivities(userId, query = {}, deps = {}) {
     prisma.followUp.findMany({
       where: { userId },
       orderBy: [{ dueAt: 'asc' }, { updatedAt: 'desc' }],
-      take: 30,
+      take: 50,
       include: {
         lead: {
           include: {
@@ -638,12 +704,75 @@ async function syncAndListActivities(userId, query = {}, deps = {}) {
         },
       },
     }),
+    canCountLeads ? prisma.lead.count({ where: { userId } }) : null,
+    canCountLeads
+      ? prisma.lead.count({ where: { userId, qualificationStatus: 'QUALIFIED' } })
+      : null,
+    canCountLeads ? prisma.lead.count({ where: { userId, crmStatus: 'NEW' } }) : null,
+    canCountLeads
+      ? prisma.lead.count({
+          where: { userId, qualificationStatus: 'QUALIFIED', createdAt: { gte: since24h } },
+        })
+      : null,
+    canCountDrafts ? prisma.emailDraft.count({ where: { userId } }) : null,
+    canCountDrafts
+      ? prisma.emailDraft.count({ where: { userId, status: 'DRAFT', approvedByUser: false } })
+      : null,
+    canCountDrafts
+      ? prisma.emailDraft.count({
+          where: { userId, OR: [{ status: 'APPROVED' }, { status: 'DRAFT', approvedByUser: true }] },
+        })
+      : null,
+    canCountDrafts ? prisma.emailDraft.count({ where: { userId, status: 'SENT' } }) : null,
+    canCountDrafts ? prisma.emailDraft.count({ where: { userId, status: 'FAILED' } }) : null,
   ]);
 
+  const followUpEvents = buildFollowUpEvents(followUps || [], now);
+  const emailDraftEvents = buildEmailDraftEvents(drafts || []);
+  const qualifiedLeadEvents = buildQualifiedLeadEvents(leads || []);
+
+  const followUpsBreakdown = { overdue: 0, dueSoonReminders: 0 };
+  for (const ev of followUpEvents) {
+    const cat = ev.meta?.followUpCategory;
+    if (cat === 'OVERDUE') followUpsBreakdown.overdue += 1;
+    else if (cat === 'REMINDER_DUE') followUpsBreakdown.dueSoonReminders += 1;
+  }
+  const pendingFollowUpsCount =
+    followUpsBreakdown.overdue + followUpsBreakdown.dueSoonReminders;
+
+  const summary = {
+    emailUpdates: totalDraftsCount ?? emailDraftEvents.length,
+    emailBreakdown: {
+      waitingApproval:
+        waitingDraftsCount ??
+        emailDraftEvents.filter((e) => e.meta?.draftStatus === 'DRAFT').length,
+      approved:
+        approvedDraftsCount ??
+        emailDraftEvents.filter((e) => e.meta?.draftStatus === 'APPROVED').length,
+      sent:
+        sentDraftsCount ??
+        emailDraftEvents.filter((e) => e.meta?.draftStatus === 'SENT').length,
+      failed:
+        failedDraftsCount ??
+        emailDraftEvents.filter((e) => e.status === 'FAILED').length,
+    },
+    qualifiedLeads: qualifiedLeadsCount ?? qualifiedLeadEvents.length,
+    totalLeads: totalLeadsCount ?? (leads || []).length,
+    newLeads:
+      newLeadsCount ?? (leads || []).filter((l) => l.crmStatus === 'NEW').length,
+    newlyQualified:
+      newlyQualifiedCount ??
+      (leads || []).filter(
+        (l) => l.qualificationStatus === 'QUALIFIED' && new Date(l.createdAt) >= since24h
+      ).length,
+    pendingFollowUps: pendingFollowUpsCount,
+    followUpsBreakdown,
+  };
+
   const collectedEvents = [
-    ...buildEmailDraftEvents(drafts || []),
-    ...buildFollowUpEvents(followUps || [], now),
-    ...buildQualifiedLeadEvents(leads || []),
+    ...emailDraftEvents,
+    ...followUpEvents,
+    ...qualifiedLeadEvents,
   ];
 
   // Deduplicate by eventKey keeping the latest occurredAt
@@ -709,12 +838,16 @@ async function syncAndListActivities(userId, query = {}, deps = {}) {
 
     const byStatus = { SUCCESS: 0, FAILED: 0, WARNING: 0, IN_PROGRESS: 0 };
     const byCategory = { OUTREACH: 0, FOLLOW_UP: 0, LEAD: 0 };
+    const unreadByCategory = { OUTREACH: 0, FOLLOW_UP: 0, LEAD: 0 };
     let total = 0;
     let unreadCount = 0;
     for (const row of summaryRows || []) {
       const cnt = Number(row.cnt || 0);
       total += cnt;
-      if (!row.is_read) unreadCount += cnt;
+      if (!row.is_read) {
+        unreadCount += cnt;
+        if (row.category in unreadByCategory) unreadByCategory[row.category] += cnt;
+      }
       if (row.status in byStatus) byStatus[row.status] += cnt;
       if (row.category in byCategory) byCategory[row.category] += cnt;
     }
@@ -726,7 +859,9 @@ async function syncAndListActivities(userId, query = {}, deps = {}) {
         unread: unreadCount,
         byStatus,
         byCategory,
+        unreadByCategory,
       },
+      summary,
     };
   }
 
@@ -763,7 +898,33 @@ async function syncAndListActivities(userId, query = {}, deps = {}) {
       byStatus,
       byCategory,
     },
+    summary,
   };
+}
+
+async function getUnreadBreakdown(prisma, userId) {
+  const rows = await prisma.$queryRawUnsafe(
+    `
+      SELECT category, COUNT(*)::int AS cnt
+      FROM app_activity_notifications
+      WHERE user_id = $1
+        AND is_read = FALSE
+        AND category IN ('OUTREACH', 'FOLLOW_UP', 'LEAD')
+        AND COALESCE(entity_type, '') IN ('EMAIL_DRAFT', 'FOLLOW_UP', 'LEAD')
+      GROUP BY category
+    `,
+    userId
+  );
+  const unreadByCategory = { OUTREACH: 0, FOLLOW_UP: 0, LEAD: 0 };
+  let unreadCount = 0;
+  for (const row of rows || []) {
+    const cnt = Number(row.cnt || 0);
+    unreadCount += cnt;
+    if (row.category in unreadByCategory) {
+      unreadByCategory[row.category] = cnt;
+    }
+  }
+  return { unreadCount, unreadByCategory };
 }
 
 async function markActivityRead(userId, notificationId, deps = {}) {
@@ -787,26 +948,48 @@ async function markActivityRead(userId, notificationId, deps = {}) {
     throw new AppError('Activity notification not found', 404, 'ACTIVITY_NOT_FOUND');
   }
 
-  return mapDbRowToNotification(updated[0]);
+  const { unreadCount, unreadByCategory } = await getUnreadBreakdown(prisma, userId);
+
+  return {
+    ...mapDbRowToNotification(updated[0]),
+    unreadCount,
+    unreadByCategory,
+  };
 }
 
 async function markAllActivitiesRead(userId, deps = {}) {
   const prisma = deps.prisma || defaultPrisma;
   await ensureActivityTable(prisma);
 
-  const result = await prisma.$executeRawUnsafe(
-    `
-      UPDATE app_activity_notifications
-      SET is_read = TRUE, read_at = COALESCE(read_at, NOW()), updated_at = NOW()
-      WHERE user_id = $1
-        AND is_read = FALSE
-        AND category IN ('OUTREACH', 'FOLLOW_UP', 'LEAD')
-        AND COALESCE(entity_type, '') IN ('EMAIL_DRAFT', 'FOLLOW_UP', 'LEAD')
-    `,
-    userId
-  );
+  const categoryFilter = VALID_CATEGORIES.has(deps.category) ? deps.category : '';
+  const result = categoryFilter
+    ? await prisma.$executeRawUnsafe(
+        `
+          UPDATE app_activity_notifications
+          SET is_read = TRUE, read_at = COALESCE(read_at, NOW()), updated_at = NOW()
+          WHERE user_id = $1
+            AND is_read = FALSE
+            AND category = $2
+            AND COALESCE(entity_type, '') IN ('EMAIL_DRAFT', 'FOLLOW_UP', 'LEAD')
+        `,
+        userId,
+        categoryFilter
+      )
+    : await prisma.$executeRawUnsafe(
+        `
+          UPDATE app_activity_notifications
+          SET is_read = TRUE, read_at = COALESCE(read_at, NOW()), updated_at = NOW()
+          WHERE user_id = $1
+            AND is_read = FALSE
+            AND category IN ('OUTREACH', 'FOLLOW_UP', 'LEAD')
+            AND COALESCE(entity_type, '') IN ('EMAIL_DRAFT', 'FOLLOW_UP', 'LEAD')
+        `,
+        userId
+      );
 
-  return { markedCount: Number(result || 0) };
+  const { unreadCount, unreadByCategory } = await getUnreadBreakdown(prisma, userId);
+
+  return { markedCount: Number(result || 0), unreadCount, unreadByCategory };
 }
 
 module.exports = {

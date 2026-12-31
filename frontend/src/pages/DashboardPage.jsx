@@ -25,7 +25,6 @@ import { useAuth } from '../context/AuthContext';
 import StatCard from '../components/StatCard';
 import StatusBadge from '../components/StatusBadge';
 import AnalyticsCharts from '../components/AnalyticsCharts';
-import QuickActivitySection from '../components/QuickActivitySection';
 import { EmptyState, ErrorBanner, LoadingSkeleton } from '../components/UiStates';
 
 function Panel({ title, subtitle, linkTo, linkLabel, icon: Icon, children }) {
@@ -330,8 +329,6 @@ export default function DashboardPage() {
               </div>
             )}
           </div>
-
-          <QuickActivitySection refreshTrigger={overview} />
 
           {/* Recent Activity & Pipeline Grid */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

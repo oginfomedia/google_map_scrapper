@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -14,17 +14,11 @@ import {
   LogOut,
   Menu,
   X,
-  MapPin,
-  Bell,
   PanelLeftClose,
   PanelLeftOpen,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import {
-  getActivities,
-  markActivityAsRead,
-  markAllActivitiesAsRead,
-} from '../api/activitiesApi';
+import QuickActivitySection from './QuickActivitySection';
 import appLogo from '../assets/logo.jpg';
 
 const NAV_ITEMS = [
@@ -50,59 +44,13 @@ function getInitials(name, email) {
 }
 
 export default function Layout() {
-  const { user, loading: authLoading, logout, isTestingMode } = useAuth();
+  const { user, logout, isTestingMode } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [quickAlerts, setQuickAlerts] = useState([]);
-  const [unreadAlerts, setUnreadAlerts] = useState(0);
 
   const activeNav = NAV_ITEMS.find((item) => location.pathname.startsWith(item.to));
-
-  async function refreshNavbarAlerts() {
-    if (authLoading || !user) return;
-    try {
-      const data = await getActivities({ limit: 5 });
-      setQuickAlerts(data.items || []);
-      setUnreadAlerts(data.counts?.unread ?? 0);
-    } catch {
-      // Keep existing navbar usable even if backend is offline
-    }
-  }
-
-  useEffect(() => {
-    if (authLoading || !user) return;
-    refreshNavbarAlerts();
-    const timer = setInterval(refreshNavbarAlerts, 20000);
-    return () => clearInterval(timer);
-  }, [authLoading, user?.id]);
-
-  async function handleNavbarAlertClick(item) {
-    setNotificationsOpen(false);
-    if (!item.isRead && item.id) {
-      markActivityAsRead(item.id)
-        .then(() => {
-          setQuickAlerts((prev) => prev.map((a) => (a.id === item.id ? { ...a, isRead: true } : a)));
-          setUnreadAlerts((c) => Math.max(0, c - 1));
-        })
-        .catch(() => {});
-    }
-    if (item.targetRoute) {
-      navigate(item.targetRoute);
-    }
-  }
-
-  async function handleNavbarMarkAllRead() {
-    try {
-      await markAllActivitiesAsRead();
-      setQuickAlerts((prev) => prev.map((a) => ({ ...a, isRead: true })));
-      setUnreadAlerts(0);
-    } catch {
-      // Ignore transient error
-    }
-  }
 
   function handleLogout() {
     logout();
@@ -282,117 +230,7 @@ export default function Layout() {
               </span>
             )}
 
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  const next = !notificationsOpen;
-                  setNotificationsOpen(next);
-                  if (next) refreshNavbarAlerts();
-                }}
-                className="relative h-9 w-9 rounded-xl border border-[#E2E8F0] bg-white hover:bg-slate-50 text-[#64748B] hover:text-[#0F172A] flex items-center justify-center transition-colors"
-                aria-label="Quick alerts and activity"
-                title="Quick activity notifications"
-              >
-                <Bell className="h-4 w-4" />
-                {unreadAlerts > 0 && (
-                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#2563EB] text-white text-[10px] font-bold flex items-center justify-center shadow-sm">
-                    {unreadAlerts > 99 ? '99+' : unreadAlerts}
-                  </span>
-                )}
-              </button>
-
-              {notificationsOpen && (
-                <>
-                  <div
-                    className="fixed inset-0 z-10"
-                    onClick={() => setNotificationsOpen(false)}
-                  />
-                  <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl border border-[#E2E8F0] shadow-card-hover p-2.5 z-20 space-y-1.5">
-                    <div className="px-2 py-1 flex items-center justify-between">
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
-                        Quick Activity ({unreadAlerts} unread)
-                      </p>
-                      {unreadAlerts > 0 && (
-                        <button
-                          type="button"
-                          onClick={handleNavbarMarkAllRead}
-                          className="text-[11px] font-semibold text-[#2563EB] hover:underline"
-                        >
-                          Mark all read
-                        </button>
-                      )}
-                    </div>
-
-                    {quickAlerts.length > 0 ? (
-                      <div className="space-y-1 max-h-72 overflow-y-auto">
-                        {quickAlerts.map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            onClick={() => handleNavbarAlertClick(item)}
-                            className={`w-full text-left px-3 py-2 rounded-xl border transition-colors ${
-                              item.isRead
-                                ? 'bg-white border-transparent hover:bg-slate-50'
-                                : 'bg-[#EFF6FF]/60 border-blue-100 hover:bg-[#EFF6FF]'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-semibold text-[#0F172A] truncate">
-                                {item.title}
-                              </span>
-                              {!item.isRead && (
-                                <span className="h-1.5 w-1.5 rounded-full bg-[#2563EB] shrink-0" />
-                              )}
-                            </div>
-                            <p className="text-[11px] text-[#64748B] truncate mt-0.5">
-                              {item.description}
-                            </p>
-                          </button>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="space-y-1">
-                        <Link
-                          to="/leads"
-                          onClick={() => setNotificationsOpen(false)}
-                          className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#2563EB]"
-                        >
-                          <Users className="h-4 w-4 text-[#2563EB]" />
-                          Review Qualified Leads
-                        </Link>
-                        <Link
-                          to="/follow-ups"
-                          onClick={() => setNotificationsOpen(false)}
-                          className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#2563EB]"
-                        >
-                          <CalendarClock className="h-4 w-4 text-[#F59E0B]" />
-                          View Scheduled Follow-ups
-                        </Link>
-                        <Link
-                          to="/outreach"
-                          onClick={() => setNotificationsOpen(false)}
-                          className="flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#0F172A] hover:bg-[#EFF6FF] hover:text-[#2563EB]"
-                        >
-                          <Mail className="h-4 w-4 text-[#16A34A]" />
-                          Review Email Drafts
-                        </Link>
-                      </div>
-                    )}
-
-                    <div className="pt-1 border-t border-[#E2E8F0]">
-                      <Link
-                        to="/dashboard#quick-activity"
-                        onClick={() => setNotificationsOpen(false)}
-                        className="block text-center py-1.5 rounded-xl text-xs font-semibold text-[#2563EB] hover:bg-[#EFF6FF]"
-                      >
-                        View All Activity on Dashboard →
-                      </Link>
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
+            <QuickActivitySection variant="navbar" />
 
             <Link
               to="/profile"
