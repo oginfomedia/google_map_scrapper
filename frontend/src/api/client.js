@@ -25,7 +25,10 @@ apiClient.interceptors.response.use(
   (error) => {
     const requestUrl = error.config?.url || '';
     const isAuthCredentialEndpoint =
-      requestUrl.includes('/auth/login') || requestUrl.includes('/auth/register');
+      requestUrl.includes('/auth/login') ||
+      requestUrl.includes('/auth/register') ||
+      requestUrl.includes('/auth/forgot-password') ||
+      requestUrl.includes('/auth/reset-password');
 
     if (error.response?.status === 401 && !isAuthCredentialEndpoint) {
       const hadToken = Boolean(localStorage.getItem('maplead_token'));

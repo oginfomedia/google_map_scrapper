@@ -19,3 +19,13 @@ export async function updateProfile(payload) {
   const res = await apiClient.patch('/auth/profile', payload);
   return res.data.data.user;
 }
+
+export async function requestPasswordReset(payload) {
+  const res = await apiClient.post('/auth/forgot-password', payload);
+  return res.data.data;
+}
+
+export async function resetPassword(payload) {
+  const res = await apiClient.post('/auth/reset-password', payload);
+  return res.data.data;
+}

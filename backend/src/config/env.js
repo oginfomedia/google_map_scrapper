@@ -18,6 +18,8 @@ const envSchema = z.object({
   GOOGLE_OAUTH_CLIENT_SECRET: z.string().optional().default(''),
   GOOGLE_OAUTH_REDIRECT_URI: z.string().optional().default(''),
   TOKEN_ENCRYPTION_KEY: z.string().optional().default(''),
+  PASSWORD_RESET_TOKEN_TTL_MINUTES: z.coerce.number().int().min(5).max(120).default(15),
+  PASSWORD_RESET_SENDER_USER_ID: z.string().optional().default(''),
   TESTING_MODE: z
     .enum(['true', 'false', '1', '0', ''])
     .optional()

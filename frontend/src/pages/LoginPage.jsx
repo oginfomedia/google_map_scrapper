@@ -1,16 +1,20 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { MapPin, AlertCircle } from 'lucide-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { MapPin, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { extractApiError } from '../api/client';
+import PasswordInput from '../components/PasswordInput';
 
 export default function LoginPage() {
   const { login, sessionMessage, clearSessionMessage } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const resetSuccessMessage = location.state?.resetSuccessMessage || '';
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -49,6 +53,13 @@ export default function LoginPage() {
           </div>
         )}
 
+        {!displayError && resetSuccessMessage && (
+          <div className="mb-4 rounded-xl border border-green-200 bg-green-50 p-3.5 flex items-start gap-2.5 text-sm text-[#16A34A]">
+            <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-[#16A34A]" />
+            <span>{resetSuccessMessage}</span>
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-semibold text-[#64748B] mb-1.5">Email</label>
@@ -62,14 +73,24 @@ export default function LoginPage() {
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-[#64748B] mb-1.5">Password</label>
-            <input
-              type="password"
+            <div className="flex items-center justify-between mb-1.5">
+              <label htmlFor="login-password" className="block text-xs font-semibold text-[#64748B]">
+                Password
+              </label>
+              <Link
+                to="/forgot-password"
+                className="text-xs font-semibold text-[#2563EB] hover:text-[#1D4ED8] hover:underline"
+              >
+                Forgot Password?
+              </Link>
+            </div>
+            <PasswordInput
+              id="login-password"
               required
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              className="saas-input"
+              ariaLabel="Password"
             />
           </div>
 

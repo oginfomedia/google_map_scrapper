@@ -230,3 +230,201 @@ describe('Authentication & Protected Routes', () => {
     }
   });
 });
+
+describe('Forgot Password & Reset Password Workflow', () => {
+  const resetTokensStore = new Map();
+
+  function setupPasswordResetMocks({ connectedSender = true } = {}) {
+    resetTokensStore.clear();
+    const gmailService = require('../src/services/gmailService');
+
+    if (connectedSender) {
+      vi.spyOn(prisma.user, 'findFirst').mockResolvedValue({
+        id: 'sender_1',
+        gmailEmail: 'noreply@maplead.test',
+      });
+    } else {
+      vi.spyOn(prisma.user, 'findFirst').mockResolvedValue(null);
+    }
+
+    vi.spyOn(prisma, '$executeRawUnsafe').mockImplementation(async (sql, ...params) => {
+      if (sql.includes('UPDATE auth_password_reset_tokens SET used_at = NOW()')) {
+        const userId = params[0];
+        const now = new Date();
+        for (const [id, row] of resetTokensStore.entries()) {
+          if (row.user_id === userId && !row.used_at) {
+            resetTokensStore.set(id, { ...row, used_at: now });
+          }
+        }
+      } else if (sql.includes('INSERT INTO auth_password_reset_tokens')) {
+        const [id, user_id, token_hash, expires_at] = params;
+        resetTokensStore.set(id, {
+          id,
+          user_id,
+          token_hash,
+          expires_at,
+          used_at: null,
+          created_at: new Date(),
+        });
+      } else if (sql.includes('DELETE FROM auth_password_reset_tokens WHERE id = $1')) {
+        resetTokensStore.delete(params[0]);
+      }
+      return 1;
+    });
+
+    vi.spyOn(prisma, '$queryRawUnsafe').mockImplementation(async (sql, ...params) => {
+      if (sql.includes('WHERE token_hash = $1')) {
+        const tokenHash = params[0];
+        for (const row of resetTokensStore.values()) {
+          if (row.token_hash === tokenHash) return [row];
+        }
+        return [];
+      }
+      if (sql.includes('UPDATE auth_password_reset_tokens')) {
+        const id = params[0];
+        const row = resetTokensStore.get(id);
+        if (!row || row.used_at || new Date(row.expires_at).getTime() <= Date.now()) {
+          return [];
+        }
+        const updated = { ...row, used_at: new Date() };
+        resetTokensStore.set(id, updated);
+        return [{ user_id: row.user_id }];
+      }
+      return [];
+    });
+
+    return vi.spyOn(gmailService, 'sendGmailMessage').mockResolvedValue({
+      messageId: 'gmail_msg_test_1',
+      threadId: 'gmail_thread_test_1',
+    });
+  }
+
+  it('returns 503 if no Gmail sender account is configured/connected', async () => {
+    const sendSpy = setupPasswordResetMocks({ connectedSender: false });
+
+    const res = await request(app).post('/api/v1/auth/forgot-password').send({
+      email: 'unknown@example.com',
+    });
+
+    expect(res.status).toBe(503);
+    expect(res.body.error.code).toBe('MAIL_SERVICE_NOT_CONFIGURED');
+    expect(sendSpy).not.toHaveBeenCalled();
+  });
+
+  it('returns generic 200 without sending email or revealing whether email is registered', async () => {
+    const sendSpy = setupPasswordResetMocks({ connectedSender: true });
+
+    const res = await request(app).post('/api/v1/auth/forgot-password').send({
+      email: 'doesnotexist@example.com',
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data.message).toMatch(/if an account exists for that email address/i);
+    expect(sendSpy).not.toHaveBeenCalled();
+    expect(resetTokensStore.size).toBe(0);
+  });
+
+  it('completes full forgot-password -> reset-password -> single-use token invalidation -> login flow', async () => {
+    const sendSpy = setupPasswordResetMocks({ connectedSender: true });
+
+    await request(app).post('/api/v1/auth/register').send({
+      email: 'reset.user@example.com',
+      password: 'OldPassword123',
+      fullName: 'Reset User',
+    });
+
+    const forgotRes = await request(app).post('/api/v1/auth/forgot-password').send({
+      email: 'reset.user@example.com',
+    });
+    expect(forgotRes.status).toBe(200);
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+
+    const sentPayload = sendSpy.mock.calls[0][1];
+    expect(sentPayload.to).toBe('reset.user@example.com');
+    expect(sentPayload.body).not.toContain('OldPassword123');
+    const urlMatch = sentPayload.body.match(/\/reset-password\?token=([a-f0-9]+)/i);
+    expect(urlMatch).toBeTruthy();
+    const rawToken = urlMatch[1];
+
+    // Stored token must be hashed, never raw
+    expect(resetTokensStore.size).toBe(1);
+    const storedRow = Array.from(resetTokensStore.values())[0];
+    expect(storedRow.token_hash).not.toBe(rawToken);
+
+    // Mismatched passwords rejected
+    const mismatchRes = await request(app).post('/api/v1/auth/reset-password').send({
+      token: rawToken,
+      newPassword: 'NewPassword123',
+      confirmPassword: 'DifferentPassword123',
+    });
+    expect(mismatchRes.status).toBe(400);
+
+    // Weak password rejected
+    const weakRes = await request(app).post('/api/v1/auth/reset-password').send({
+      token: rawToken,
+      newPassword: 'weak',
+      confirmPassword: 'weak',
+    });
+    expect(weakRes.status).toBe(400);
+
+    // Valid password reset succeeds
+    const resetRes = await request(app).post('/api/v1/auth/reset-password').send({
+      token: rawToken,
+      newPassword: 'NewPassword123',
+      confirmPassword: 'NewPassword123',
+    });
+    expect(resetRes.status).toBe(200);
+    expect(resetRes.body.success).toBe(true);
+
+    // Token is single-use and cannot be reused
+    const reuseRes = await request(app).post('/api/v1/auth/reset-password').send({
+      token: rawToken,
+      newPassword: 'AnotherPassword123',
+      confirmPassword: 'AnotherPassword123',
+    });
+    expect(reuseRes.status).toBe(400);
+    expect(reuseRes.body.error.code).toBe('INVALID_RESET_TOKEN');
+
+    // Old password no longer works; new password signs in cleanly
+    const oldLogin = await request(app).post('/api/v1/auth/login').send({
+      email: 'reset.user@example.com',
+      password: 'OldPassword123',
+    });
+    expect(oldLogin.status).toBe(401);
+
+    const newLogin = await request(app).post('/api/v1/auth/login').send({
+      email: 'reset.user@example.com',
+      password: 'NewPassword123',
+    });
+    expect(newLogin.status).toBe(200);
+    expect(newLogin.body.data.token).toBeTruthy();
+  });
+
+  it('rejects expired reset tokens', async () => {
+    const sendSpy = setupPasswordResetMocks({ connectedSender: true });
+
+    await request(app).post('/api/v1/auth/register').send({
+      email: 'expired.user@example.com',
+      password: 'OldPassword123',
+      fullName: 'Expired User',
+    });
+
+    await request(app).post('/api/v1/auth/forgot-password').send({
+      email: 'expired.user@example.com',
+    });
+
+    const rawToken = sendSpy.mock.calls[0][1].body.match(/token=([a-f0-9]+)/i)[1];
+    for (const [id, row] of resetTokensStore.entries()) {
+      resetTokensStore.set(id, { ...row, expires_at: new Date(Date.now() - 60_000) });
+    }
+
+    const res = await request(app).post('/api/v1/auth/reset-password').send({
+      token: rawToken,
+      newPassword: 'NewPassword123',
+      confirmPassword: 'NewPassword123',
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('RESET_TOKEN_EXPIRED');
+  });
+});

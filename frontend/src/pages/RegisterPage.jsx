@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { MapPin, AlertCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { extractApiError } from '../api/client';
+import PasswordInput from '../components/PasswordInput';
 
 export default function RegisterPage() {
   const { register } = useAuth();
@@ -92,17 +93,21 @@ export default function RegisterPage() {
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-[#64748B] mb-1.5">
+            <label
+              htmlFor="register-password"
+              className="block text-xs font-semibold text-[#64748B] mb-1.5"
+            >
               Password (min 8 characters)
             </label>
-            <input
-              type="password"
+            <PasswordInput
+              id="register-password"
               required
               minLength={8}
+              maxLength={128}
+              autoComplete="new-password"
               value={form.password}
               onChange={(e) => setForm({ ...form, password: e.target.value })}
-              placeholder="••••••••"
-              className="saas-input"
+              ariaLabel="Password"
             />
           </div>
 
